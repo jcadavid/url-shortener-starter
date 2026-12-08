@@ -41,6 +41,17 @@ else
     --uniform-bucket-level-access \
     --public-access-prevention
 fi
-gcloud storage buckets update "gs://${TF_STATE_BUCKET}" --versioning
+# También si el bucket se creó a mano: privado, permisos solo por IAM y con historial de versiones
+gcloud storage buckets update "gs://${TF_STATE_BUCKET}" \
+  --versioning \
+  --uniform-bucket-level-access \
+  --public-access-prevention
+
+echo "==> Comprobando que el bucket del state no es público"
+if gcloud storage buckets get-iam-policy "gs://${TF_STATE_BUCKET}" --format=json | grep -qE 'allUsers|allAuthenticatedUsers'; then
+  echo "ERROR: el bucket del state tiene acceso público (allUsers/allAuthenticatedUsers). Quítalo antes de seguir." >&2
+  exit 1
+fi
+echo "    privado"
 
 echo "==> Listo. Siguiente paso: make deploy"
