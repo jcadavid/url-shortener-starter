@@ -72,12 +72,16 @@ los dos, además de `make` y `git`: basta con clonar el repositorio allí.
 gcloud auth login
 gcloud auth application-default login
 
-cp gcp.env.example gcp.env   # y completa PROJECT_ID (y BILLING_ACCOUNT si el proyecto es nuevo)
+cp gcp.env.example gcp.env   # completa PROJECT_ID; TF_STATE_BUCKET si el bucket ya existe con otro nombre
 make bootstrap               # proyecto + facturación + bucket del state (los pasos manuales)
 make deploy                  # terraform apply (~15 min la primera vez) y completa ENTREGA.yaml
 ```
 
 Al terminar, `make deploy` muestra la URL del frontend y deja `ENTREGA.yaml` completo.
+
+Si el proyecto y el bucket ya se crearon a mano, `make bootstrap` no los vuelve a crear: solo comprueba la
+facturación, deja `gcloud` y las credenciales de Terraform apuntando al proyecto y activa el versionado del
+bucket. Correrlo igual no hace daño.
 
 Otros comandos: `make plan` (ver qué cambiaría), `make destroy` (borrar todo menos el bucket del
 *state*), `make grade REPO=usuario/repositorio` (autocalificador).

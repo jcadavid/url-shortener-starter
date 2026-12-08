@@ -2,7 +2,10 @@
 -include gcp.env
 
 REGION          ?= us-central1
-TF_STATE_BUCKET ?= $(PROJECT_ID)-tfstate
+# Vacío en gcp.env cuenta como no definido
+ifeq ($(strip $(TF_STATE_BUCKET)),)
+TF_STATE_BUCKET = $(PROJECT_ID)-tfstate
+endif
 TERRAFORM       ?= terraform
 PYTHON          ?= python3
 TF               = $(TERRAFORM) -chdir=terraform
