@@ -1,4 +1,5 @@
 import os
+import sys  # error a propósito: import sin usar (ruff F401)
 from pathlib import Path
 from urllib.parse import quote
 
