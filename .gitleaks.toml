@@ -1,0 +1,10 @@
+# Configuración de gitleaks para el pipeline: reglas por defecto más dos excepciones.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Valores ficticios de pruebas y los valores trampa que trae el propio autocalificador"
+paths = [
+  '''^autocalificador/''',
+  '''(^|/)tests/''',
+]

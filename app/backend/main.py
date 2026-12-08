@@ -1,23 +1,23 @@
 import os
 import secrets
 import string
+from contextlib import asynccontextmanager
 
 import psycopg2
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
-# TODO: esto no debería estar aquí
-DB_PASSWORD = os.environ.get("DB_PASSWORD", "Qm7vX2pL9tRk4Wn8Zb3Y")
-SHARED_SECRET = os.environ.get("SHARED_SECRET", "Kll0ckgn4qv7zz3DkPF3IcHB")
+# Los secretos llegan solo por variables de entorno (en GCP, desde Secret Manager).
+# Sin valor por defecto: si faltan, la app no arranca en lugar de usar uno conocido.
+DB_PASSWORD = os.environ["DB_PASSWORD"]
+SHARED_SECRET = os.environ["SHARED_SECRET"]
 
 DB_HOST = os.environ.get("DB_HOST", "localhost")
 DB_NAME = os.environ.get("DB_NAME", "shortener")
 DB_USER = os.environ.get("DB_USER", "shortener")
 
 ALPHABET = string.ascii_letters + string.digits
-
-app = FastAPI(title="URL Shortener API")
 
 
 class LinkIn(BaseModel):
@@ -41,7 +41,6 @@ def require_shared_secret(x_shared_secret: str = Header(default="")):
 protected = APIRouter(dependencies=[Depends(require_shared_secret)])
 
 
-@app.on_event("startup")
 def init_db():
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
@@ -54,6 +53,15 @@ def init_db():
             )
             """
         )
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(title="URL Shortener API", lifespan=lifespan)
 
 
 @app.get("/health")
