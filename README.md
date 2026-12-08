@@ -335,3 +335,39 @@ incluye revisiones adicionales a las de la tabla. Sacar 100 en el autocalificado
 garantiza la nota final.
 
 Al terminar la evaluación, el proyecto se borra (sección 5).
+
+---
+
+## Despliegue y comandos del proyecto
+
+Resumen; el detalle y la arquitectura están en [`terraform/README.md`](terraform/README.md).
+
+```bash
+make check       # estilo, pruebas y vulnerabilidades (lo mismo que el pipeline)
+make smoke       # construye las imágenes y prueba la app completa con PostgreSQL (docker o podman)
+
+cp gcp.env.example gcp.env   # completa PROJECT_ID (y BILLING_ACCOUNT)
+make bootstrap   # proyecto, facturación y bucket del state
+make deploy      # terraform apply y ENTREGA.yaml
+make destroy     # borra la infraestructura
+```
+
+El pipeline (`.github/workflows/ci.yml`) corre en cada cambio: `ruff`, `pytest`, `pip-audit`, `gitleaks`,
+`docker build` con prueba de humo, y `terraform fmt`/`validate`.
+
+---
+
+## Uso de IA
+
+Usamos **Claude Code** (modelo Claude Opus 5.5, de Anthropic) como asistente en:
+
+- Revisar el código y ejecutar las pruebas, el linter y el análisis de dependencias.
+- Actualizar `fastapi` y `starlette` a versiones sin vulnerabilidades conocidas, y cambiar el arranque del
+  backend de `on_event` a `lifespan`.
+- Quitar del código los valores por defecto de `DB_PASSWORD` y `SHARED_SECRET`.
+- Escribir los `Dockerfile` del backend y del frontend.
+- Escribir el pipeline de GitHub Actions (`.github/workflows/ci.yml`) y la configuración de `gitleaks`.
+- Escribir el Terraform de la infraestructura (`terraform/`), incluido el acceso del evaluador.
+- Escribir los scripts de despliegue y de prueba de humo (`scripts/`) y el `Makefile`.
+
+El equipo revisó y probó cada cambio antes de integrarlo.
