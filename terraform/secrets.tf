@@ -1,12 +1,16 @@
-# Conserva el generador de contraseña que ya está registrado
-# en el estado de Terraform y que utiliza el usuario de PostgreSQL.
+# Contraseña PostgreSQL existente y reutilizable.
 resource "random_password" "db_password" {
   length  = 24
   special = false
 }
 
-# Secretos ya creados manualmente en Google Cloud.
-# Se importarán al estado de Terraform.
+# En instalaciones nuevas se genera un secreto compartido efímero.
+ephemeral "random_password" "shared_secret" {
+  length  = 48
+  special = false
+}
+
+# Secreto de la contraseña de PostgreSQL.
 resource "google_secret_manager_secret" "db_password" {
   secret_id = "db-password"
 
@@ -17,6 +21,21 @@ resource "google_secret_manager_secret" "db_password" {
   depends_on = [time_sleep.apis]
 }
 
+resource "google_secret_manager_secret_version" "db_password" {
+  secret                 = google_secret_manager_secret.db_password.id
+  secret_data_wo         = random_password.db_password.result
+  secret_data_wo_version = 1
+  deletion_policy        = "DELETE"
+
+  lifecycle {
+    ignore_changes = [
+      secret_data_wo,
+      secret_data_wo_version
+    ]
+  }
+}
+
+# Secreto compartido entre frontend y backend.
 resource "google_secret_manager_secret" "shared_secret" {
   secret_id = "shared-secret"
 
@@ -25,4 +44,18 @@ resource "google_secret_manager_secret" "shared_secret" {
   }
 
   depends_on = [time_sleep.apis]
+}
+
+resource "google_secret_manager_secret_version" "shared_secret" {
+  secret                 = google_secret_manager_secret.shared_secret.id
+  secret_data_wo         = ephemeral.random_password.shared_secret.result
+  secret_data_wo_version = 1
+  deletion_policy        = "DELETE"
+
+  lifecycle {
+    ignore_changes = [
+      secret_data_wo,
+      secret_data_wo_version
+    ]
+  }
 }

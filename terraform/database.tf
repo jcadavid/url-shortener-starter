@@ -1,11 +1,23 @@
+
+# En proyectos nuevos se genera un nombre diferente para cada instalación.
+# En el proyecto ya existente se conserva el nombre mediante una variable.
+resource "random_id" "db_suffix" {
+  count       = var.db_instance_name_override == "" ? 1 : 0
+  byte_length = 4
+}
+
+locals {
+  db_instance_name = var.db_instance_name_override != "" ? var.db_instance_name_override : "acortador-pg-${random_id.db_suffix[0].hex}"
+}
+
 resource "google_sql_database_instance" "pg" {
-  name                = "acortador-pg"
+  name                = local.db_instance_name
   database_version    = "POSTGRES_15"
   region              = var.region
   deletion_protection = false
 
   settings {
-    tier              = "db-f1-micro"
+    tier              = var.db_tier
     edition           = "ENTERPRISE"
     availability_type = "ZONAL"
     disk_size         = 10
@@ -17,7 +29,7 @@ resource "google_sql_database_instance" "pg" {
 
     ip_configuration {
       ipv4_enabled = true
-      ssl_mode     = "ALLOW_UNENCRYPTED_AND_ENCRYPTED"
+      ssl_mode     = var.db_ssl_mode
     }
   }
 

@@ -2,7 +2,12 @@
 -include gcp.env
 
 REGION          ?= us-central1
-IMAGE_TAG       ?= 40c8c57
+IMAGE_TAG       ?=
+BUILD_IMAGES    ?= true
+DB_TIER         ?= db-f1-micro
+DB_INSTANCE_NAME_OVERRIDE ?=
+DB_SSL_MODE     ?= ENCRYPTED_ONLY
+STARTUP_PROBE_TYPE ?= http
 # Vacío en gcp.env cuenta como no definido
 ifeq ($(strip $(TF_STATE_BUCKET)),)
 TF_STATE_BUCKET = $(PROJECT_ID)-tfstate
@@ -10,7 +15,7 @@ endif
 TERRAFORM       ?= terraform
 PYTHON          ?= python3
 TF               = $(TERRAFORM) -chdir=terraform
-TF_VARS          = -var="project_id=$(PROJECT_ID)" -var="region=$(REGION)" -var="image_tag=$(IMAGE_TAG)"
+TF_VARS          = -var="project_id=$(PROJECT_ID)" -var="region=$(REGION)" -var="image_tag=$(IMAGE_TAG)" -var="build_invoker_member=$(BUILD_INVOKER_MEMBER)" -var="build_images=$(BUILD_IMAGES)" -var="db_tier=$(DB_TIER)" -var="db_instance_name_override=$(DB_INSTANCE_NAME_OVERRIDE)" -var="db_ssl_mode=$(DB_SSL_MODE)" -var="startup_probe_type=$(STARTUP_PROBE_TYPE)"
 
 export PROJECT_ID REGION BILLING_ACCOUNT TF_STATE_BUCKET TERRAFORM
 

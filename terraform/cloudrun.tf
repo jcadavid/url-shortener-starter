@@ -1,8 +1,6 @@
 # Backend existente.
 resource "google_cloud_run_v2_service" "backend" {
   name                 = "backend"
-  client               = "gcloud"
-  client_version       = "594.0.1"
   location             = var.region
   ingress              = "INGRESS_TRAFFIC_ALL"
   deletion_protection  = false
@@ -11,6 +9,8 @@ resource "google_cloud_run_v2_service" "backend" {
   lifecycle {
     ignore_changes = [
       template[0].containers[0].resources[0].limits["cpu"],
+      client,
+      client_version,
     ]
   }
 
@@ -67,7 +67,7 @@ resource "google_cloud_run_v2_service" "backend" {
         value_source {
           secret_key_ref {
             secret  = google_secret_manager_secret.db_password.secret_id
-            version = "1"
+            version = google_secret_manager_secret_version.db_password.version
           }
         }
       }
@@ -78,7 +78,7 @@ resource "google_cloud_run_v2_service" "backend" {
         value_source {
           secret_key_ref {
             secret  = google_secret_manager_secret.shared_secret.secret_id
-            version = "1"
+            version = google_secret_manager_secret_version.shared_secret.version
           }
         }
       }
@@ -88,12 +88,30 @@ resource "google_cloud_run_v2_service" "backend" {
         mount_path = "/cloudsql"
       }
 
-      startup_probe {
-        failure_threshold = 1
-        period_seconds    = 240
-        timeout_seconds   = 240
-        tcp_socket {
-          port = 8080
+      dynamic "startup_probe" {
+        for_each = [var.startup_probe_type]
+
+        content {
+          failure_threshold = 1
+          period_seconds    = 240
+          timeout_seconds   = 240
+
+          dynamic "http_get" {
+            for_each = var.startup_probe_type == "http" ? [1] : []
+
+            content {
+              path = "/health"
+              port = 8080
+            }
+          }
+
+          dynamic "tcp_socket" {
+            for_each = var.startup_probe_type == "tcp" ? [1] : []
+
+            content {
+              port = 8080
+            }
+          }
         }
       }
     }
@@ -103,14 +121,13 @@ resource "google_cloud_run_v2_service" "backend" {
     google_secret_manager_secret_iam_member.backend_db_password,
     google_secret_manager_secret_iam_member.backend_shared_secret,
     google_project_iam_member.backend_sql,
+    terraform_data.image,
   ]
 }
 
 # Frontend existente.
 resource "google_cloud_run_v2_service" "frontend" {
   name                 = "frontend"
-  client               = "gcloud"
-  client_version       = "594.0.1"
   location             = var.region
   ingress              = "INGRESS_TRAFFIC_ALL"
   deletion_protection  = false
@@ -119,6 +136,8 @@ resource "google_cloud_run_v2_service" "frontend" {
   lifecycle {
     ignore_changes = [
       template[0].containers[0].resources[0].limits["cpu"],
+      client,
+      client_version,
     ]
   }
 
@@ -157,17 +176,35 @@ resource "google_cloud_run_v2_service" "frontend" {
         value_source {
           secret_key_ref {
             secret  = google_secret_manager_secret.shared_secret.secret_id
-            version = "1"
+            version = google_secret_manager_secret_version.shared_secret.version
           }
         }
       }
 
-      startup_probe {
-        failure_threshold = 1
-        period_seconds    = 240
-        timeout_seconds   = 240
-        tcp_socket {
-          port = 8080
+      dynamic "startup_probe" {
+        for_each = [var.startup_probe_type]
+
+        content {
+          failure_threshold = 1
+          period_seconds    = 240
+          timeout_seconds   = 240
+
+          dynamic "http_get" {
+            for_each = var.startup_probe_type == "http" ? [1] : []
+
+            content {
+              path = "/health"
+              port = 8080
+            }
+          }
+
+          dynamic "tcp_socket" {
+            for_each = var.startup_probe_type == "tcp" ? [1] : []
+
+            content {
+              port = 8080
+            }
+          }
         }
       }
     }
@@ -175,6 +212,7 @@ resource "google_cloud_run_v2_service" "frontend" {
 
   depends_on = [
     google_secret_manager_secret_iam_member.frontend_shared_secret,
+    terraform_data.image,
   ]
 }
 
