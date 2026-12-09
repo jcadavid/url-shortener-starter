@@ -1,15 +1,12 @@
-# Los valores se generan aquí y van a Secret Manager; nunca están en el repositorio.
-# Ojo: Terraform los guarda en el state, por eso el bucket del state es privado.
-resource "random_password" "db" {
-  length  = 32
+# Conserva el generador de contraseña que ya está registrado
+# en el estado de Terraform y que utiliza el usuario de PostgreSQL.
+resource "random_password" "db_password" {
+  length  = 24
   special = false
 }
 
-resource "random_password" "shared" {
-  length  = 48
-  special = false
-}
-
+# Secretos ya creados manualmente en Google Cloud.
+# Se importarán al estado de Terraform.
 resource "google_secret_manager_secret" "db_password" {
   secret_id = "db-password"
 
@@ -20,11 +17,6 @@ resource "google_secret_manager_secret" "db_password" {
   depends_on = [time_sleep.apis]
 }
 
-resource "google_secret_manager_secret_version" "db_password" {
-  secret      = google_secret_manager_secret.db_password.id
-  secret_data = random_password.db.result
-}
-
 resource "google_secret_manager_secret" "shared_secret" {
   secret_id = "shared-secret"
 
@@ -33,9 +25,4 @@ resource "google_secret_manager_secret" "shared_secret" {
   }
 
   depends_on = [time_sleep.apis]
-}
-
-resource "google_secret_manager_secret_version" "shared_secret" {
-  secret      = google_secret_manager_secret.shared_secret.id
-  secret_data = random_password.shared.result
 }

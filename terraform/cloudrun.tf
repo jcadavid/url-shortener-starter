@@ -1,11 +1,18 @@
-# Backend: público en red, pero toda ruta salvo /health exige X-Shared-Secret (401 sin él).
+# Backend existente.
 resource "google_cloud_run_v2_service" "backend" {
-  name                = "shortener-backend"
-  location            = var.region
-  ingress             = "INGRESS_TRAFFIC_ALL"
-  deletion_protection = false
-  # Se puede invocar sin IAM (sin allUsers): la protección es el secreto compartido
-  invoker_iam_disabled = true
+  name                 = "backend"
+  client               = "gcloud"
+  client_version       = "594.0.1"
+  location             = var.region
+  ingress              = "INGRESS_TRAFFIC_ALL"
+  deletion_protection  = false
+  invoker_iam_disabled = false
+
+  lifecycle {
+    ignore_changes = [
+      template[0].containers[0].resources[0].limits["cpu"],
+    ]
+  }
 
   template {
     service_account = google_service_account.backend.email
@@ -17,8 +24,9 @@ resource "google_cloud_run_v2_service" "backend" {
 
     volumes {
       name = "cloudsql"
+
       cloud_sql_instance {
-        instances = [google_sql_database_instance.main.connection_name]
+        instances = [google_sql_database_instance.pg.connection_name]
       }
     }
 
@@ -30,6 +38,8 @@ resource "google_cloud_run_v2_service" "backend" {
       }
 
       resources {
+        cpu_idle = true
+
         limits = {
           cpu    = "1"
           memory = "512Mi"
@@ -38,31 +48,37 @@ resource "google_cloud_run_v2_service" "backend" {
 
       env {
         name  = "DB_HOST"
-        value = "/cloudsql/${google_sql_database_instance.main.connection_name}"
+        value = "/cloudsql/${google_sql_database_instance.pg.connection_name}"
       }
+
       env {
         name  = "DB_NAME"
-        value = google_sql_database.app.name
+        value = google_sql_database.shortener.name
       }
+
       env {
         name  = "DB_USER"
-        value = google_sql_user.app.name
+        value = google_sql_user.shortener.name
       }
+
       env {
         name = "DB_PASSWORD"
+
         value_source {
           secret_key_ref {
             secret  = google_secret_manager_secret.db_password.secret_id
-            version = "latest"
+            version = "1"
           }
         }
       }
+
       env {
         name = "SHARED_SECRET"
+
         value_source {
           secret_key_ref {
             secret  = google_secret_manager_secret.shared_secret.secret_id
-            version = "latest"
+            version = "1"
           }
         }
       }
@@ -73,32 +89,38 @@ resource "google_cloud_run_v2_service" "backend" {
       }
 
       startup_probe {
-        http_get {
-          path = "/health"
+        failure_threshold = 1
+        period_seconds    = 240
+        timeout_seconds   = 240
+        tcp_socket {
+          port = 8080
         }
-        period_seconds    = 5
-        failure_threshold = 12
       }
     }
   }
 
   depends_on = [
-    terraform_data.imagen,
-    google_secret_manager_secret_version.db_password,
-    google_secret_manager_secret_version.shared_secret,
     google_secret_manager_secret_iam_member.backend_db_password,
     google_secret_manager_secret_iam_member.backend_shared_secret,
-    google_project_iam_member.backend_cloudsql,
+    google_project_iam_member.backend_sql,
   ]
 }
 
-# Frontend: lo que abre la gente en el navegador
+# Frontend existente.
 resource "google_cloud_run_v2_service" "frontend" {
-  name                 = "shortener-frontend"
+  name                 = "frontend"
+  client               = "gcloud"
+  client_version       = "594.0.1"
   location             = var.region
   ingress              = "INGRESS_TRAFFIC_ALL"
   deletion_protection  = false
-  invoker_iam_disabled = true
+  invoker_iam_disabled = false
+
+  lifecycle {
+    ignore_changes = [
+      template[0].containers[0].resources[0].limits["cpu"],
+    ]
+  }
 
   template {
     service_account = google_service_account.frontend.email
@@ -116,6 +138,8 @@ resource "google_cloud_run_v2_service" "frontend" {
       }
 
       resources {
+        cpu_idle = true
+
         limits = {
           cpu    = "1"
           memory = "512Mi"
@@ -126,27 +150,47 @@ resource "google_cloud_run_v2_service" "frontend" {
         name  = "BACKEND_URL"
         value = google_cloud_run_v2_service.backend.uri
       }
+
       env {
         name = "SHARED_SECRET"
+
         value_source {
           secret_key_ref {
             secret  = google_secret_manager_secret.shared_secret.secret_id
-            version = "latest"
+            version = "1"
           }
         }
       }
 
       startup_probe {
-        http_get {
-          path = "/health"
+        failure_threshold = 1
+        period_seconds    = 240
+        timeout_seconds   = 240
+        tcp_socket {
+          port = 8080
         }
       }
     }
   }
 
   depends_on = [
-    terraform_data.imagen,
-    google_secret_manager_secret_version.shared_secret,
     google_secret_manager_secret_iam_member.frontend_shared_secret,
   ]
+}
+
+# Se conserva el acceso público que ya tienen ambos servicios.
+resource "google_cloud_run_v2_service_iam_member" "backend_public" {
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.backend.name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "frontend_public" {
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.frontend.name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
 }

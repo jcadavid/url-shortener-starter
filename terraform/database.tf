@@ -1,46 +1,36 @@
-# Sufijo aleatorio: GCP no deja reutilizar el nombre de una instancia borrada durante unos días,
-# y así destroy + apply funciona sin esperar.
-resource "random_id" "db_suffix" {
-  byte_length = 3
-}
-
-resource "google_sql_database_instance" "main" {
-  name             = "shortener-db-${random_id.db_suffix.hex}"
-  database_version = "POSTGRES_15"
-  region           = var.region
-
-  # Es un ejercicio: se tiene que poder destruir con terraform destroy
+resource "google_sql_database_instance" "pg" {
+  name                = "acortador-pg"
+  database_version    = "POSTGRES_15"
+  region              = var.region
   deletion_protection = false
 
   settings {
-    tier              = var.db_tier
+    tier              = "db-f1-micro"
     edition           = "ENTERPRISE"
     availability_type = "ZONAL"
     disk_size         = 10
-    disk_autoresize   = false
+    disk_autoresize   = true
 
     backup_configuration {
       enabled = false
     }
 
-    # IP pública sin redes autorizadas: nadie entra por red directa.
-    # Cloud Run se conecta por el conector de Cloud SQL (socket Unix en /cloudsql/...), con IAM.
     ip_configuration {
       ipv4_enabled = true
-      ssl_mode     = "ENCRYPTED_ONLY"
+      ssl_mode     = "ALLOW_UNENCRYPTED_AND_ENCRYPTED"
     }
   }
 
   depends_on = [time_sleep.apis]
 }
 
-resource "google_sql_database" "app" {
+resource "google_sql_database" "shortener" {
   name     = "shortener"
-  instance = google_sql_database_instance.main.name
+  instance = google_sql_database_instance.pg.name
 }
 
-resource "google_sql_user" "app" {
+resource "google_sql_user" "shortener" {
   name     = "shortener"
-  instance = google_sql_database_instance.main.name
-  password = random_password.db.result
+  instance = google_sql_database_instance.pg.name
+  password = random_password.db_password.result
 }

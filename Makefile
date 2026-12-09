@@ -2,6 +2,7 @@
 -include gcp.env
 
 REGION          ?= us-central1
+IMAGE_TAG       ?= 40c8c57
 # Vacío en gcp.env cuenta como no definido
 ifeq ($(strip $(TF_STATE_BUCKET)),)
 TF_STATE_BUCKET = $(PROJECT_ID)-tfstate
@@ -9,7 +10,7 @@ endif
 TERRAFORM       ?= terraform
 PYTHON          ?= python3
 TF               = $(TERRAFORM) -chdir=terraform
-TF_VARS          = -var="project_id=$(PROJECT_ID)" -var="region=$(REGION)"
+TF_VARS          = -var="project_id=$(PROJECT_ID)" -var="region=$(REGION)" -var="image_tag=$(IMAGE_TAG)"
 
 export PROJECT_ID REGION BILLING_ACCOUNT TF_STATE_BUCKET TERRAFORM
 

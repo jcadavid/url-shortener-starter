@@ -19,7 +19,7 @@ terraform {
   # State remoto en Cloud Storage. El bucket se crea a mano (scripts/bootstrap-gcp.sh)
   # y se pasa al iniciar: terraform init -backend-config="bucket=<PROJECT_ID>-tfstate"
   backend "gcs" {
-    prefix = "url-shortener/state"
+    prefix = "acortador"
   }
 }
 

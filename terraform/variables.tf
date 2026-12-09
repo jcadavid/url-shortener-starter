@@ -20,3 +20,9 @@ variable "max_instances" {
   type        = number
   default     = 2
 }
+
+variable "image_tag" {
+  description = "Etiqueta de las imágenes ya publicadas en Artifact Registry."
+  type        = string
+  default     = "40c8c57"
+}
