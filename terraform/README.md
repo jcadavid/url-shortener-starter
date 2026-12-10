@@ -115,7 +115,8 @@ gcloud auth application-default login
 cp gcp.env.example gcp.env
 ```
 
-Completa `PROJECT_ID`, `TF_STATE_BUCKET` y `BUILD_INVOKER_MEMBER`.
+Cambia `BUILD_INVOKER_MEMBER` por tu correo. Los demás valores de `gcp.env.example` son los del
+despliegue actual: conservarlos evita que Terraform reemplace la base de datos.
 El bucket remoto de estado debe existir antes de `terraform init`; `make bootstrap`
 puede crear el proyecto, vincular facturación y crear ese bucket.
 

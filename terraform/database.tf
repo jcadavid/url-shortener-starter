@@ -36,13 +36,17 @@ resource "google_sql_database_instance" "pg" {
   depends_on = [time_sleep.apis]
 }
 
+# ABANDON: al destruir no se borran uno por uno; desaparecen con la instancia. PostgreSQL no deja
+# borrar el usuario mientras sea dueño de la tabla links, y eso haría fallar terraform destroy.
 resource "google_sql_database" "shortener" {
-  name     = "shortener"
-  instance = google_sql_database_instance.pg.name
+  name            = "shortener"
+  instance        = google_sql_database_instance.pg.name
+  deletion_policy = "ABANDON"
 }
 
 resource "google_sql_user" "shortener" {
-  name     = "shortener"
-  instance = google_sql_database_instance.pg.name
-  password = random_password.db_password.result
+  name            = "shortener"
+  instance        = google_sql_database_instance.pg.name
+  password        = random_password.db_password.result
+  deletion_policy = "ABANDON"
 }
