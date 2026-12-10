@@ -92,9 +92,11 @@ resource "google_cloud_run_v2_service" "backend" {
         for_each = [var.startup_probe_type]
 
         content {
-          failure_threshold = 1
-          period_seconds    = 240
-          timeout_seconds   = 240
+          # HTTP: si el contenedor aún no escucha, el intento falla al instante; hacen falta varios.
+          # TCP: los valores por defecto de Cloud Run (un intento que espera hasta 240 s).
+          failure_threshold = var.startup_probe_type == "http" ? 48 : 1
+          period_seconds    = var.startup_probe_type == "http" ? 5 : 240
+          timeout_seconds   = var.startup_probe_type == "http" ? 5 : 240
 
           dynamic "http_get" {
             for_each = var.startup_probe_type == "http" ? [1] : []
@@ -185,9 +187,11 @@ resource "google_cloud_run_v2_service" "frontend" {
         for_each = [var.startup_probe_type]
 
         content {
-          failure_threshold = 1
-          period_seconds    = 240
-          timeout_seconds   = 240
+          # HTTP: si el contenedor aún no escucha, el intento falla al instante; hacen falta varios.
+          # TCP: los valores por defecto de Cloud Run (un intento que espera hasta 240 s).
+          failure_threshold = var.startup_probe_type == "http" ? 48 : 1
+          period_seconds    = var.startup_probe_type == "http" ? 5 : 240
+          timeout_seconds   = var.startup_probe_type == "http" ? 5 : 240
 
           dynamic "http_get" {
             for_each = var.startup_probe_type == "http" ? [1] : []
