@@ -1,15 +1,19 @@
-# Sufijo aleatorio: GCP no deja reutilizar el nombre de una instancia borrada durante unos días,
-# y así destroy + apply funciona sin esperar.
+
+# En proyectos nuevos se genera un nombre diferente para cada instalación.
+# En el proyecto ya existente se conserva el nombre mediante una variable.
 resource "random_id" "db_suffix" {
-  byte_length = 3
+  count       = var.db_instance_name_override == "" ? 1 : 0
+  byte_length = 4
 }
 
-resource "google_sql_database_instance" "main" {
-  name             = "shortener-db-${random_id.db_suffix.hex}"
-  database_version = "POSTGRES_15"
-  region           = var.region
+locals {
+  db_instance_name = var.db_instance_name_override != "" ? var.db_instance_name_override : "acortador-pg-${random_id.db_suffix[0].hex}"
+}
 
-  # Es un ejercicio: se tiene que poder destruir con terraform destroy
+resource "google_sql_database_instance" "pg" {
+  name                = local.db_instance_name
+  database_version    = "POSTGRES_15"
+  region              = var.region
   deletion_protection = false
 
   settings {
@@ -17,30 +21,28 @@ resource "google_sql_database_instance" "main" {
     edition           = "ENTERPRISE"
     availability_type = "ZONAL"
     disk_size         = 10
-    disk_autoresize   = false
+    disk_autoresize   = true
 
     backup_configuration {
       enabled = false
     }
 
-    # IP pública sin redes autorizadas: nadie entra por red directa.
-    # Cloud Run se conecta por el conector de Cloud SQL (socket Unix en /cloudsql/...), con IAM.
     ip_configuration {
       ipv4_enabled = true
-      ssl_mode     = "ENCRYPTED_ONLY"
+      ssl_mode     = var.db_ssl_mode
     }
   }
 
   depends_on = [time_sleep.apis]
 }
 
-resource "google_sql_database" "app" {
+resource "google_sql_database" "shortener" {
   name     = "shortener"
-  instance = google_sql_database_instance.main.name
+  instance = google_sql_database_instance.pg.name
 }
 
-resource "google_sql_user" "app" {
+resource "google_sql_user" "shortener" {
   name     = "shortener"
-  instance = google_sql_database_instance.main.name
-  password = random_password.db.result
+  instance = google_sql_database_instance.pg.name
+  password = random_password.db_password.result
 }

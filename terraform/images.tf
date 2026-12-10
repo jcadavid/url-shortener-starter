@@ -1,46 +1,57 @@
-# Las imágenes se construyen en Cloud Build (no hace falta Docker local, y salen en amd64,
-# que es lo que ejecuta Cloud Run). Se reconstruyen solo cuando cambia el código del servicio:
-# la etiqueta de la imagen es un hash de sus archivos.
 
 locals {
-  app_dir   = abspath("${path.module}/../app")
   servicios = toset(["backend", "frontend"])
 
-  hash_fuentes = {
-    for s in local.servicios : s => sha1(join("", [
-      for f in sort(fileset("${local.app_dir}/${s}", "**")) :
-      filesha1("${local.app_dir}/${s}/${f}")
-      if !startswith(f, "tests/") && !strcontains(f, "__pycache__") && !endswith(f, ".pyc")
-    ]))
+  source_dirs = {
+    backend  = abspath("${path.module}/../app/backend")
+    frontend = abspath("${path.module}/../app/frontend")
+  }
+
+  source_files = {
+    for s in local.servicios : s => sort(tolist(setunion(
+      fileset(local.source_dirs[s], "*"),
+      fileset(local.source_dirs[s], "**/*")
+    )))
+  }
+
+  source_hashes = {
+    for s in local.servicios : s => substr(sha256(join("\n", [
+      for f in local.source_files[s] :
+      format("%s:%s", f, filesha256("${local.source_dirs[s]}/${f}"))
+    ])), 0, 12)
+  }
+
+  image_tags = {
+    for s in local.servicios :
+    s => var.image_tag != "" ? var.image_tag : local.source_hashes[s]
   }
 
   imagen = {
     for s in local.servicios :
-    s => "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.app.repository_id}/${s}:${substr(local.hash_fuentes[s], 0, 12)}"
+    s => "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.app.repository_id}/${s}:${local.image_tags[s]}"
   }
 }
 
 resource "google_artifact_registry_repository" "app" {
   location      = var.region
-  repository_id = "shortener"
+  repository_id = "acortador"
   format        = "DOCKER"
-  description   = "Imágenes del acortador de enlaces"
 
   depends_on = [time_sleep.apis]
 }
 
-# Bucket propio para el código que sube Cloud Build; se vacía solo a los 7 días
 resource "google_storage_bucket" "build_sources" {
   name                        = "${var.project_id}-build-sources"
   location                    = var.region
+  force_destroy               = true
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
-  force_destroy               = true
 
   lifecycle_rule {
     condition {
       age = 7
     }
+
     action {
       type = "Delete"
     }
@@ -49,22 +60,27 @@ resource "google_storage_bucket" "build_sources" {
   depends_on = [time_sleep.apis]
 }
 
-resource "terraform_data" "imagen" {
-  for_each = local.servicios
+resource "terraform_data" "image" {
+  for_each = var.build_images ? local.servicios : toset([])
 
-  triggers_replace = local.imagen[each.key]
+  triggers_replace = [
+    local.imagen[each.key]
+  ]
 
   provisioner "local-exec" {
-    command = join(" ", [
-      "gcloud builds submit '${local.app_dir}/${each.key}'",
-      "--project='${var.project_id}'",
-      "--region='${var.region}'",
-      "--config='${abspath(path.module)}/cloudbuild.yaml'",
-      "--substitutions='_IMAGE=${local.imagen[each.key]}'",
-      "--service-account='${google_service_account.build.id}'",
-      "--gcs-source-staging-dir='gs://${google_storage_bucket.build_sources.name}/source'",
-      "--quiet",
-    ])
+    interpreter = ["/bin/bash", "-c"]
+
+    command = <<-EOT
+      set -euo pipefail
+
+      gcloud builds submit "${local.source_dirs[each.key]}" \
+        --project="${var.project_id}" \
+        --region="${var.region}" \
+        --config="${path.module}/cloudbuild.yaml" \
+        --substitutions="_IMAGE=${local.imagen[each.key]}" \
+        --service-account="projects/${var.project_id}/serviceAccounts/${google_service_account.build.email}" \
+        --gcs-source-staging-dir="gs://${google_storage_bucket.build_sources.name}/source"
+    EOT
   }
 
   depends_on = [time_sleep.build_iam]

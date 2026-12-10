@@ -1,10 +1,8 @@
 # terraform/
 
-Aquí va **todo** el Terraform de tu proyecto: la infraestructura que decidas montar para desplegar el
-frontend, el backend y lo que necesiten.
-
-Si un recurso no está en esta carpeta, no cuenta. Los únicos pasos manuales permitidos están listados en la
-sección 4 del `README.md` principal.
+Aquí se define la infraestructura de Google Cloud para desplegar el acortador.
+La única infraestructura que debe existir antes de Terraform es el proyecto
+de Google Cloud y el bucket remoto donde se guarda el estado.
 
 ## Arquitectura
 
@@ -12,84 +10,149 @@ sección 4 del `README.md` principal.
 flowchart LR
     user(["Persona"])
     subgraph gcp["Proyecto de Google Cloud"]
-        web["Cloud Run<br/>shortener-frontend"]
-        api["Cloud Run<br/>shortener-backend"]
+        web["Cloud Run<br/>frontend"]
+        api["Cloud Run<br/>backend"]
         db[("Cloud SQL<br/>PostgreSQL 15")]
         sm["Secret Manager<br/>db-password · shared-secret"]
-        ar["Artifact Registry<br/>imágenes"]
-        cb["Cloud Build"]
+        ar["Artifact Registry<br/>acortador"]
+        cb["Cloud Build<br/>sa-build"]
+        bucket["Cloud Storage<br/>build sources"]
     end
     user -->|HTTPS| web
     web -->|"HTTPS + X-Shared-Secret"| api
-    api -->|"conector Cloud SQL<br/>/cloudsql/..."| db
+    api -->|"Cloud SQL connector"| db
     sm -.->|secretKeyRef| web
     sm -.->|secretKeyRef| api
     cb -->|push| ar
+    bucket -->|source| cb
     ar -.->|imagen| web
     ar -.->|imagen| api
 ```
 
-| Pieza | Servicio | Por qué |
+| Pieza | Servicio | Descripción |
 |---|---|---|
-| Frontend y backend | Cloud Run | Contenedores sin servidores que administrar; escala a cero y cobra por uso |
-| Base de datos | Cloud SQL PostgreSQL 15, `db-f1-micro` | PostgreSQL gestionado, el tamaño más pequeño |
-| Secretos | Secret Manager | `DB_PASSWORD` y `SHARED_SECRET` llegan a Cloud Run como `secretKeyRef`, nunca en claro |
-| Imágenes | Cloud Build + Artifact Registry | Se construyen en la nube: no hace falta Docker local y salen en amd64 |
+| Frontend y backend | Cloud Run | Servicios `frontend` y `backend`, escala a cero. |
+| Base de datos | Cloud SQL PostgreSQL 15 | Instancia PostgreSQL administrada. |
+| Secretos | Secret Manager | `DB_PASSWORD` y `SHARED_SECRET` como referencias a versiones. |
+| Imágenes | Cloud Build + Artifact Registry | Construcción de imágenes Docker y publicación en el repositorio `acortador`. |
+| Fuentes de construcción | Cloud Storage | Bucket temporal privado con regla de limpieza a siete días. |
 
-Seguridad:
+## Seguridad
 
-- Cada servicio tiene su propia cuenta de servicio y solo puede leer los secretos que usa: el backend lee
-  los dos, el frontend solo `shared-secret`.
-- Cloud SQL no tiene redes autorizadas: solo se entra por el conector de Cloud SQL, con IAM
-  (`roles/cloudsql.client`) y TLS obligatorio.
-- El backend es alcanzable desde internet, pero toda ruta salvo `/health` exige `X-Shared-Secret` (`401`
-  sin él). Los servicios usan `invoker_iam_disabled`, no `allUsers`.
-- Las contraseñas las genera Terraform (`random_password`) y quedan en el *state*: por eso el bucket del
-  *state* es privado, con acceso uniforme y prevención de acceso público.
-- El evaluador tiene exactamente `roles/viewer` y `roles/resourcemanager.projectDeleter`
-  (`iam_evaluador.tf`).
+- El backend y el frontend tienen cuentas de servicio distintas.
+- El backend puede leer `db-password` y `shared-secret`; el frontend solo puede leer `shared-secret`.
+- Cloud Run mantiene la comprobación IAM (`invoker_iam_disabled = false`) y concede
+  `roles/run.invoker` a `allUsers` en ambos servicios. Por ello, ambos servicios son
+  invocables públicamente. Las operaciones protegidas del backend requieren
+  `X-Shared-Secret`; `/health` es público.
+- Cloud SQL se conecta desde Cloud Run mediante el conector de Cloud SQL. El modo TLS
+  predeterminado es `ENCRYPTED_ONLY`; los conectores de Cloud SQL cifran automáticamente
+  las conexiones.
+- `random_password.db_password` genera la contraseña de PostgreSQL y el mismo valor
+  alimenta al usuario SQL y a la versión de `db-password`.
+- La contraseña de base de datos se conserva en el estado de Terraform. El bucket del
+  estado debe ser privado, con acceso uniforme y prevención de acceso público.
+- `shared_secret` se genera como valor efímero y se escribe en Secret Manager mediante
+  un atributo de escritura únicamente.
+- Cloud Build utiliza `sa-build`, con permisos para escribir logs, leer las fuentes y
+  publicar imágenes en Artifact Registry. La identidad que ejecuta Terraform recibe
+  permiso para enviar builds y actuar como esa cuenta.
+- El evaluador recibe `roles/viewer` y `roles/resourcemanager.projectDeleter`
+  mediante `iam_evaluador.tf`; este último permiso debe revisarse con el responsable
+  de evaluación.
+
+## Construcción de imágenes
+
+Por defecto, `BUILD_IMAGES=true` y Terraform construye las imágenes de `app/backend`
+y `app/frontend` mediante `gcloud builds submit`.
+
+Si `IMAGE_TAG` está vacío, la etiqueta se deriva del hash de los archivos de cada
+servicio. Por tanto, un cambio en el código o en el Dockerfile produce una etiqueta
+nueva, reconstruye la imagen correspondiente y cambia la referencia de Cloud Run.
+
+Se puede indicar una etiqueta explícita en `IMAGE_TAG`. Para conservar imágenes ya
+publicadas sin reconstruirlas, se puede usar `BUILD_IMAGES=false`; esto se reserva
+para reconciliar una infraestructura existente, no para un despliegue limpio.
+
+## Base de datos y probes
+
+- En una instalación nueva, el nombre de Cloud SQL se genera como
+  `acortador-pg-<sufijo aleatorio>`. Esto evita reutilizar el mismo identificador
+  en reconstrucciones distintas.
+- `DB_INSTANCE_NAME_OVERRIDE` permite adoptar una instancia existente. Déjalo vacío
+  en un proyecto nuevo.
+- `DB_TIER` controla el tamaño de la instancia.
+- `DB_SSL_MODE` usa `ENCRYPTED_ONLY` por defecto.
+- Los servicios nuevos usan una startup probe HTTP sobre `/health`. Los dos
+  servicios implementan ese endpoint.
+- `STARTUP_PROBE_TYPE=tcp` está disponible para conservar la configuración TCP
+  de una instalación ya existente.
+
+## Archivos
 
 | Archivo | Contenido |
 |---|---|
-| `versions.tf` | Versiones, provider y backend `gcs` del *state* |
-| `variables.tf` | `project_id`, `region`, tamaño de la base de datos, máximo de instancias |
-| `apis.tf` | APIs que se habilitan (y una espera para que se propaguen) |
+| `versions.tf` | Versiones, provider y backend GCS del estado |
+| `variables.tf` | Proyecto, región, tier SQL, configuración de build y probes |
+| `apis.tf` | APIs requeridas |
 | `database.tf` | Instancia Cloud SQL, base de datos y usuario |
-| `secrets.tf` | Secretos y sus valores |
+| `secrets.tf` | Secretos y versiones |
 | `iam.tf` | Cuentas de servicio y permisos |
-| `images.tf`, `cloudbuild.yaml` | Artifact Registry y construcción de las imágenes con Cloud Build |
-| `cloudrun.tf` | Servicios de Cloud Run |
-| `iam_evaluador.tf` | Acceso del evaluador |
-| `outputs.tf` | URL del frontend y del backend |
+| `images.tf`, `cloudbuild.yaml` | Artifact Registry, bucket y construcción Docker |
+| `cloudrun.tf` | Servicios Cloud Run y acceso IAM |
+| `iam_evaluador.tf` | Permisos del evaluador |
+| `outputs.tf` | URLs de los servicios |
 
-## Cómo desplegar
+## Despliegue
 
-Necesitas `gcloud` y `terraform` (≥ 1.9). En macOS: `brew install hashicorp/tap/terraform` y
-`brew install --cask google-cloud-sdk`. **Cloud Shell** (la terminal de la consola de Google Cloud) ya trae
-los dos, además de `make` y `git`: basta con clonar el repositorio allí.
+Requisitos: `gcloud`, Terraform 1.10 o superior, `make` y `git`.
+Terraform 1.10 es necesario por el uso de recursos efímeros.
 
 ```bash
 gcloud auth login
 gcloud auth application-default login
 
-cp gcp.env.example gcp.env   # completa PROJECT_ID; TF_STATE_BUCKET si el bucket ya existe con otro nombre
-make bootstrap               # proyecto + facturación + bucket del state (los pasos manuales)
-make deploy                  # terraform apply (~15 min la primera vez) y completa ENTREGA.yaml
+cp gcp.env.example gcp.env
 ```
 
-Al terminar, `make deploy` muestra la URL del frontend y deja `ENTREGA.yaml` completo.
+Completa `PROJECT_ID`, `TF_STATE_BUCKET` y `BUILD_INVOKER_MEMBER`.
+El bucket remoto de estado debe existir antes de `terraform init`; `make bootstrap`
+puede crear el proyecto, vincular facturación y crear ese bucket.
 
-Si el proyecto y el bucket ya se crearon a mano, `make bootstrap` no los vuelve a crear: solo comprueba la
-facturación, deja `gcloud` y las credenciales de Terraform apuntando al proyecto y activa el versionado del
-bucket. Correrlo igual no hace daño.
+```bash
+make bootstrap
+make plan
+make deploy
+```
 
-Otros comandos: `make plan` (ver qué cambiaría), `make destroy` (borrar todo menos el bucket del
-*state*), `make grade REPO=usuario/repositorio` (autocalificador).
+Para desplegar en un proyecto nuevo, deja vacíos `IMAGE_TAG` y
+`DB_INSTANCE_NAME_OVERRIDE`, y conserva `BUILD_IMAGES=true`,
+`DB_SSL_MODE=ENCRYPTED_ONLY` y `STARTUP_PROBE_TYPE=http`.
 
-Notas:
+`make deploy` ejecuta Terraform y completa `ENTREGA.yaml`.
 
-- Si el primer `apply` falla con `403` o `IAM_PERMISSION_DENIED`, es la propagación de un API o permiso
-  recién habilitado: espera un minuto y repite `make deploy`.
-- Cambiar el código de `app/` y repetir `make deploy` reconstruye solo la imagen que cambió y publica una
-  revisión nueva.
-- Para el costo, lo que cobra mientras existe es Cloud SQL: `make destroy` cuando no lo uses.
+## Destruir y reconstruir
+
+```bash
+make destroy
+make deploy
+```
+
+`make destroy` elimina la infraestructura administrada por Terraform, incluidos
+Cloud SQL, los secretos, Cloud Run, Artifact Registry y el bucket temporal de
+construcción. El bucket remoto de estado queda fuera de Terraform y se conserva.
+
+La base de datos y sus datos se pierden al destruir Cloud SQL. El siguiente
+`make deploy` genera una nueva instancia, nuevas contraseñas y nuevas versiones
+de secretos, y construye las imágenes de nuevo.
+
+**No ejecutes `make destroy` en un proyecto con datos que necesites conservar.**
+Para comprobar el ciclo completo, usa un proyecto de prueba independiente.
+
+Otros comandos:
+
+```bash
+make plan
+make destroy
+make grade REPO=usuario/repositorio
+```
